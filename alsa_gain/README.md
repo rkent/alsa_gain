@@ -1,11 +1,13 @@
 # alsa_gain
 
 Tools for the gain of ALSA sound devices on Linux: a ROS node that reports and sets a mixer
-control's volume and mute state, and two scripts for setting up a mike.
+control's volume and mute state, a script that lists the mixer controls, and two scripts for
+setting up a mike.
 
 | Executable | What it does |
 |---|---|
 | [`alsa_gain`](doc/Nodes/alsa_gain_node.md) | Runs `alsa_gain_node`. It publishes a mixer control's volume and mute state on `alsa_gain`, every `publish_period` seconds and whenever they change, and sets them from requests on `alsa_gain_set`. The messages are `alsa_gain_msgs/msg/AlsaGain`. |
+| [`list_controls`](doc/Scripts/list_controls.md) | Lists the mixer devices and their controls, with each control's volume and switches, and marks the one the node chooses with `control:=auto`. |
 | [`level_meter`](doc/Scripts/level_meter.md) | Shows a capture device's level in dBFS as you speak, to help set a mike's gain. |
 | [`reset_control`](doc/Scripts/reset_control.md) | Replaces an ALSA user control, such as a `softvol` control, after its configuration changes. |
 

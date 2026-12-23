@@ -17,6 +17,7 @@
 import json
 import logging
 import os
+import re
 import selectors
 import threading
 
@@ -31,10 +32,65 @@ AUTO_CONTROLS = ('auto', '')
 # Usual names of a device's main volume control, most preferred first
 PREFERRED_CONTROLS = ('Master', 'Speaker', 'PCM', 'Headphone', 'Capture')
 
+# Switches, as alsaaudio.Mixer.switchcap() names them: a playback switch mutes, a capture
+# switch turns recording on and off
+PLAYBACK_SWITCH = ('Mute', 'Joined Mute', 'Playback Mute', 'Joined Playback Mute')
+CAPTURE_SWITCH = ('Capture Mute', 'Joined Capture Mute', 'Capture Exclusive')
+
 
 def is_auto(control: str) -> bool:
     """Tell whether a control name asks for the control to be found automatically."""
     return control in AUTO_CONTROLS
+
+
+def parse_control(control: str) -> tuple[str, int]:
+    """
+    Split a control into the control's name and its index among the controls of that name.
+
+    A device can have several controls of one name, such as Capture,0 and Capture,1: Name,index
+    names one, and a name alone is index 0. The name may be in single quotes, as amixer and
+    list_controls write it: 'Input Source',1.
+    """
+    match = re.fullmatch(r"'(.*)'(?:,(\d+))?|(.*?),(\d+)", control.strip())
+    if not match:
+        return control.strip(), 0
+    if match.group(1) is not None:
+        return match.group(1), int(match.group(2) or 0)
+    return match.group(3), int(match.group(4))
+
+
+def control_name(name: str, index: int) -> str:
+    """Write a control as the node publishes it: its name, with ,index unless that is 0."""
+    return name if index == 0 else f'{name},{index}'
+
+
+def means_control(requested: str, configured: str, control: str) -> bool:
+    """
+    Tell whether a request's control means the node's control.
+
+    configured is the control the node was given, control the one it opened (as
+    control_name writes it). A request may name the control in any form parse_control
+    takes, so Capture, Capture,0 and 'Capture',0 are one control; with configured 'auto'
+    (or empty), it may also name 'auto' or leave it empty.
+    """
+    if is_auto(requested):
+        return is_auto(configured)
+    return parse_control(requested) == parse_control(control)
+
+
+def switch_kind(switch_caps: list[str]) -> str | None:
+    """
+    Tell which switch the node reports and sets as muted: 'playback', 'capture' or None.
+
+    switch_caps is the control's switchcap(). A playback switch is a mute switch; a capture
+    switch is muted when it is off, as amixer's [off] for a capture control means. A control
+    with both is taken as a playback control.
+    """
+    if any(cap in PLAYBACK_SWITCH for cap in switch_caps):
+        return 'playback'
+    if any(cap in CAPTURE_SWITCH for cap in switch_caps):
+        return 'capture'
+    return None
 
 
 def choose_control(controls: list[str], volume_caps) -> str | None:
@@ -116,9 +172,10 @@ class MixerThread:
         """
         Watch and set an ALSA mixer control in a thread.
 
-        control is the control's name, or 'auto' (or empty) to choose the device's main
-        volume control with choose_control once the thread runs; the control property then
-        gives the name chosen.
+        control is the control's name, Name,index for one of several controls of that name
+        (see parse_control), or 'auto' (or empty) to choose the device's main volume control
+        with choose_control once the thread runs; the control property then gives the name
+        chosen.
 
         log is the logger to use, such as a ROS node's; Python's logging module if it is None.
         Messages are formatted before they are logged, as a ROS logger requires.
@@ -130,16 +187,21 @@ class MixerThread:
         self._volume = None
         self._muted = None
         self.publish_guard = publish_guard
-        self._control = control
+        self._control = control if is_auto(control) else control_name(*parse_control(control))
         self.device = device
         self.read_fd, self.write_fd = os.pipe()
         self.shutdown_event = threading.Event()
         self.mute_warned = False
+        self.switch = None  # switch_kind() of the control, once it is open
         self._failed = False
 
     @property
     def control(self) -> str:
-        """Name of the control: the one chosen once an automatic choice is made. Thread-safe."""
+        """
+        Name of the control, as control_name writes it: Name, or Name,index for an index > 0.
+
+        With control 'auto', the one chosen once the choice is made. Thread-safe.
+        """
         with self.lock:
             return self._control
 
@@ -205,16 +267,18 @@ class MixerThread:
             mixer_obj = self.mixer
             volume = mixer_obj.getvolume(units=aa.VOLUME_UNITS_PERCENTAGE)
             try:
-                muted = mixer_obj.getmute()
-                if type(muted) in (list, tuple):
-                    muted = all(muted)
+                if self.switch == 'capture':
+                    # Muted when recording is off on every channel
+                    muted = not any(mixer_obj.getrec())
+                elif self.switch == 'playback':
+                    muted = all(mixer_obj.getmute())
                 else:
-                    muted = bool(muted)
+                    raise aa.ALSAAudioError('no switch')
             except aa.ALSAAudioError:
                 muted = False  # Assume not muted if unsupported
                 if not self.mute_warned:
                     self.log.warning(
-                        'Mixer does not support getmute(); '
+                        'The control has no mute or capture switch; '
                         'assuming unmuted.'
                     )
                     self.mute_warned = True
@@ -232,8 +296,9 @@ class MixerThread:
         """
         Open the ALSA mixer control and watch it for changes.
 
-        Use the appropriate control name for your system (e.g., 'Master', 'PCM'). Return
-        whether the mixer was opened; if not, the reason has been logged.
+        Use the appropriate control name for your system (e.g., 'Master', 'PCM', or
+        'Capture,1' for the second control named Capture). Return whether the mixer was
+        opened; if not, the reason has been logged.
         """
         if self.mixer is not None:
             self.log.warning('Mixer is already being monitored.')
@@ -262,10 +327,12 @@ class MixerThread:
                 f"Chose control '{chosen}' on device '{device}' "
                 f'from {avail_controls}'
             )
-            control = chosen
+            name, index = chosen, 0
             with self.lock:
                 self._control = chosen
-        if control not in avail_controls:
+        else:
+            name, index = parse_control(control)
+        if name not in avail_controls:
             self.log.warning(
                 f"Invalid control '{control}' for device '{device}'."
             )
@@ -281,8 +348,16 @@ class MixerThread:
                     f'{e2}'
                 )
             return False
+        count = avail_controls.count(name)
+        if index >= count:
+            self.log.warning(
+                f"Device '{device}' has {count} control{'s' if count > 1 else ''} named "
+                f"'{name}', with index{'es' if count > 1 else ''} 0"
+                f"{f' to {count - 1}' if count > 1 else ''}: it has no '{name}',{index}."
+            )
+            return False
         try:
-            mixer = aa.Mixer(control=control, device=device)
+            mixer = aa.Mixer(control=name, id=index, device=device)
         except aa.ALSAAudioError as e:
             self.log.warning(f'Error opening mixer: {e}')
             try:
@@ -297,6 +372,7 @@ class MixerThread:
                     f'{e2}'
                 )
             return False
+        self.switch = switch_kind(mixer.switchcap())
 
         # Get the pollable file descriptor and event mask
         # polldescriptors() returns a list of tuples: [(fd, event_mask), ...]
@@ -316,7 +392,8 @@ class MixerThread:
         self.log.debug('Registered mixer fd with selector.')
         with self.lock:
             self.mixer = mixer
-        self.log.info(f"Monitoring '{mixer.mixer()}' control on device '{device}'.")
+        self.log.info(
+            f"Monitoring '{control_name(name, index)}' control on device '{device}'.")
         return True
 
     def set_alsa_mute(self, mute: bool, channel: int | None = None) -> None:
@@ -324,14 +401,21 @@ class MixerThread:
         if self.mixer:
             self.log.debug(f'Set alsa mute to {mute} channel {channel}')
             try:
-                if type(channel) is int:
-                    self.mixer.setmute(bool(mute), channel)
+                # A capture switch mutes by turning recording off
+                if self.switch == 'capture':
+                    set_switch, value = self.mixer.setrec, int(not mute)
+                elif self.switch == 'playback':
+                    set_switch, value = self.mixer.setmute, int(bool(mute))
                 else:
-                    self.mixer.setmute(bool(mute))
+                    raise aa.ALSAAudioError('no switch')
+                if type(channel) is int:
+                    set_switch(value, channel)
+                else:
+                    set_switch(value)
             except aa.ALSAAudioError:
                 if not self.mute_warned:
                     self.log.warning(
-                        'Mixer does not support setmute(); '
+                        'The control has no mute or capture switch; '
                         'cannot set mute state.'
                     )
                     self.mute_warned = True

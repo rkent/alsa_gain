@@ -22,7 +22,7 @@ import pytest
 # A sound card PCH, as ALSA has it: mixer devices, and PCM devices (which no mixer opens)
 MIXER_DEVICES = {
     'default': ['Master', 'Capture'],
-    'hw:CARD=PCH': ['Master', 'Speaker', 'Capture'],
+    'hw:CARD=PCH': ['Master', 'Speaker', 'Capture', 'Capture'],
     'hw:0': ['Master', 'Speaker', 'Capture'],
 }
 
@@ -48,8 +48,8 @@ def fake_alsa(monkeypatch):
             raise alsaaudio.ALSAAudioError(f'No such file or directory [{device}]')
         return MIXER_DEVICES[device]
 
-    def mixer(control, device='default'):
-        raise OpenedMixer(device)
+    def mixer(control, device='default', **kwargs):
+        raise OpenedMixer(device, control, kwargs.get('id', 0))  # id: the control's index
 
     monkeypatch.setattr(mixer_thread.aa, 'mixers', mixers)
     monkeypatch.setattr(mixer_thread.aa, 'cards', lambda: ['PCH'])
@@ -70,6 +70,32 @@ def test_pcm_device_is_refused_with_mixer_devices_suggested(fake_alsa):
     assert any(level == 'warning' and 'hw:CARD=PCH,DEV=0' in message
                for level, message in log.lines)
     assert ('info', 'Mixer devices: default, hw:CARD=PCH') in log.lines
+
+
+@pytest.mark.parametrize('control, opened', [
+    ('Capture', ('Capture', 0)),
+    ('Capture,0', ('Capture', 0)),
+    ('Capture,1', ('Capture', 1)),
+    ("'Capture',1", ('Capture', 1)),
+])
+def test_control_index_is_opened(fake_alsa, control, opened):
+    with pytest.raises(OpenedMixer) as error:
+        MixerThread(control, 'hw:CARD=PCH', log=Log()).register_mixer(control, 'hw:CARD=PCH')
+    assert error.value.args == ('hw:CARD=PCH', *opened)
+
+
+def test_missing_index_is_refused(fake_alsa):
+    log = Log()
+    thread = MixerThread('Capture,2', 'hw:CARD=PCH', log=log)
+    assert not thread.register_mixer('Capture,2', 'hw:CARD=PCH')
+    assert ('warning', "Device 'hw:CARD=PCH' has 2 controls named 'Capture', with indexes 0 "
+            "to 1: it has no 'Capture',2.") in log.lines
+
+
+def test_control_property_written_as_published():
+    assert MixerThread('Capture,0', 'default', log=Log()).control == 'Capture'
+    assert MixerThread("'Capture',1", 'default', log=Log()).control == 'Capture,1'
+    assert MixerThread('auto', 'default', log=Log()).control == 'auto'
 
 
 def test_mixer_devices(fake_alsa):

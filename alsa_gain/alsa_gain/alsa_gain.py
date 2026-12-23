@@ -22,7 +22,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
-from .mixer_thread import is_auto, MixerThread, volume_to_set
+from .mixer_thread import means_control, MixerThread, volume_to_set
 
 
 class MixerFailed(Exception):
@@ -43,7 +43,8 @@ class AlsaGainNode(Node):
         )
 
         # Declare and read ROS2 parameters for mixer control and device. control 'auto' (or
-        # empty) chooses the device's main volume control, e.g. Master or Speaker.
+        # empty) chooses the device's main volume control, e.g. Master or Speaker; Name,index
+        # names one of several controls of a name, e.g. Capture,1.
         self.declare_parameter('control', 'auto')
         self.declare_parameter('device', 'default')
         self.declare_parameter('publish_period', 5.0)  # seconds between publications
@@ -98,12 +99,10 @@ class AlsaGainNode(Node):
         """
         Tell whether a request's control name means this node's control.
 
-        That is the control's name, or the name the node was given: so with control 'auto',
-        a request may name 'auto' (or leave it empty), or the control chosen.
+        That is the control, in any form parse_control takes (Capture, Capture,0 and
+        'Capture',0 are one control), or with control 'auto', 'auto' (or empty).
         """
-        if control in (self.control, self.mixer_thread.control):
-            return True
-        return is_auto(self.control) and is_auto(control)
+        return means_control(control, self.control, self.mixer_thread.control)
 
     def publish_gain(self):
         if self.mixer_thread.failed:
