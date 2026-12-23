@@ -22,6 +22,7 @@ from alsa_gain import alsa_gain, mixer_thread
 from alsa_gain_msgs.msg import AlsaGain, AlsaMute
 import pytest
 import rclpy
+from rclpy.qos import DurabilityPolicy, QoSProfile
 
 
 class FakeMixer:
@@ -193,6 +194,28 @@ def ready_node(card):
     node.thread.join(5)
     node.destroy_node()
     rclpy.try_shutdown()
+
+
+def test_late_subscriber_gets_the_present_state(ready_node):
+    node = ready_node
+    node.publish_state()
+    node.mixer_thread.request([25], True)
+    end = time.monotonic() + 10
+    while node.mixer_thread.volume != [25, 25] and time.monotonic() < end:
+        time.sleep(0.005)
+    for _ in range(10):
+        rclpy.spin_once(node, timeout_sec=0.05)  # publish the change
+
+    states = []
+    latched = QoSProfile(depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    node.create_subscription(AlsaGain, 'alsa_gain', states.append, latched)
+    node.create_subscription(AlsaMute, 'alsa_mute', states.append, latched)
+    while len(states) < 2 and time.monotonic() < end:
+        rclpy.spin_once(node, timeout_sec=0.05)
+    # Only the last message of each, and not the state before it
+    ours = {'control': 'Master', 'device': 'default'}
+    assert sorted(states, key=repr) == [
+        AlsaGain(percent=[25, 25], **ours), AlsaMute(muted=True, **ours)]
 
 
 @pytest.mark.parametrize('control, device', [('Speaker', 'default'), ('Master', '')])

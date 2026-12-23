@@ -11,7 +11,10 @@ ROS2 node for monitoring and controlling ALSA mixer volume levels. This node pub
 | `alsa_gain` | `alsa_gain_msgs/msg/AlsaGain` | Publishes the current volume percentage |
 | `alsa_mute` | `alsa_gain_msgs/msg/AlsaMute` | Publishes the current mute status |
 
-Both are published every `publish_period` seconds, and whenever either changes.
+Both are published every `publish_period` seconds, and whenever either changes. They are reliable
+and transient local, with a depth of 1: a subscriber that is also transient local gets the last
+message as soon as it connects. Any other subscriber, such as one with the default QoS, gets the
+next one.
 
 ## Subscribers
 

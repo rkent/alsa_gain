@@ -22,6 +22,7 @@ from rcl_interfaces.msg import ParameterDescriptor
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 
 from .mixer_thread import means_control, MixerThread
 
@@ -35,8 +36,10 @@ class AlsaGainNode(Node):
     def __init__(self):
         super().__init__('alsa_gain_node')
 
-        self.gain_publisher = self.create_publisher(AlsaGain, 'alsa_gain', 10)
-        self.mute_publisher = self.create_publisher(AlsaMute, 'alsa_mute', 10)
+        # Latched: a new subscriber that is also transient local gets the present state at once
+        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.gain_publisher = self.create_publisher(AlsaGain, 'alsa_gain', latched)
+        self.mute_publisher = self.create_publisher(AlsaMute, 'alsa_mute', latched)
         self.gain_subscriber = self.create_subscription(
             AlsaGain,
             'alsa_gain_set',
