@@ -9,7 +9,8 @@ control's volume and mute state, and two scripts for setting up a mike.
 | [`level_meter`](doc/Scripts/level_meter.md) | Shows a capture device's level in dBFS as you speak, to help set a mike's gain. |
 | [`reset_control`](doc/Scripts/reset_control.md) | Replaces an ALSA user control, such as a `softvol` control, after its configuration changes. |
 
-For example, to report the main volume control of the default device:
+For example, to report the main volume control of the default
+[mixer device](doc/Nodes/alsa_gain_node.md#mixer-devices):
 
 ```bash
 ros2 run alsa_gain alsa_gain

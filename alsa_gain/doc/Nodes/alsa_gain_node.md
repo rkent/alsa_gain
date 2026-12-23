@@ -21,7 +21,7 @@ ROS2 node for monitoring and controlling ALSA mixer volume levels. This node pub
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `control` | string | `"auto"` | Name of the ALSA mixer control to monitor/control, or `"auto"` (or empty) to choose the device's main volume control (see below) |
-| `device` | string | `"default"` | ALSA mixer device, as for `amixer -D`: `default`, a card such as `hw:0` or `hw:CARD=PCH`, or a `ctl.` device of your ALSA configuration. Not a PCM device such as `hw:CARD=PCH,DEV=0`, which has no mixer. If it cannot be opened, the node logs the mixer devices it finds |
+| `device` | string | `"default"` | Name of the [mixer device](#mixer-devices) that has the control, such as `default` or `hw:CARD=PCH`. If it cannot be opened, the node logs the mixer devices it finds |
 | `publish_period` | double | `5.0` | Seconds between publications of the gain, which is also published whenever it changes. Must be positive |
 
 ## Example Usage
@@ -39,6 +39,22 @@ ros2 run alsa_gain alsa_gain --ros-args \
   -p device:="hw:0" \
   -p publish_period:=2.0
 ```
+
+## Mixer devices
+
+In these docs, a *mixer device* is an ALSA control (CTL) device: the device, usually a whole sound
+card, whose mixer controls set volumes and mute states. ALSA's mixer interface opens it by name,
+as `amixer -D <device>` does. The name can be:
+
+- `default`, normally the default sound card;
+- a card, by number or name, such as `hw:0` or `hw:CARD=PCH`;
+- a device defined as `ctl.<name>` in your ALSA configuration, given as `<name>`.
+
+A mixer device is not a PCM device, which plays or records sound. A PCM name such as
+`hw:CARD=PCH,DEV=0` cannot be used for `device`: use its card, `hw:CARD=PCH`.
+
+A *mixer control* is one of the named controls on a mixer device, such as `Master` or `Capture`,
+which can have a volume, a mute switch or both. ALSA calls these simple mixer controls.
 
 ## Choosing the control automatically
 
