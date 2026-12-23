@@ -240,9 +240,31 @@ ros2 topic pub --once /mic/alsa_gain_set alsa_gain_msgs/msg/AlsaGain \
   "{control: Capture, device: default, percent: [50], muted: false}"
 ```
 
-The meter drops. Try several values while speaking at your normal distance from the mike. As a
-starting point, aim for speech peaks between about -20 and -6 dBFS, with no CLIP. More gain than
-that also raises the background noise.
+The meter drops. Try several values while making the sound that you are interested in, such as
+speaking at your normal distance from the mike. Typically, you want a gain that puts the **RMS**
+level of that sound at around -18 to -12 dBFS, without clipping. Peaks are well above the RMS level,
+so if the meter shows CLIP, lower the gain, even if the RMS level is then below that range. More
+gain than you need also raises the background noise.
+
+You can also set the gain with `alsamixer`, which is quicker for trying values, since each key press
+takes effect at once. With the meter still running, open `alsamixer` on the capture controls in
+another terminal:
+
+```bash
+alsamixer -V capture
+```
+
+It shows one slider, `Capture`. Use these keys:
+
+| Key | What it does |
+|---|---|
+| Up and down arrows | Change the gain by a small step |
+| **1** to **9** | Set the gain to 10% to 90% |
+| **Space** | Turn recording off or on |
+| **Esc** | Quit, keeping the gain |
+
+Watch the meter as you change the gain. This is the same control that the node uses, so the node
+publishes the gain you set here on `/mic/alsa_gain`.
 
 The default is not always a good value. On the laptop used here, the mike started at 100%, where
 even room sound clipped. At 50% it was about 17 dB lower.
