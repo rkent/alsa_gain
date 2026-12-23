@@ -297,7 +297,7 @@ sudo alsactl store
 | `Device or resource busy` | Another program has the card open. `fuser -v /dev/snd/*` shows your programs, and with `sudo`, everyone's. |
 | No cards are listed, or `Permission denied` | Your user is not in the `audio` group (section 3). |
 | The sound plays without an error, but you hear nothing | A control is muted or at 0% (section 5), or `default` is another card. |
-| A request has no effect, and the node logs nothing | `device` or `control` in the request doesn't match the node's. |
+| `Ignoring a request for control '...' on device '...'` | `device` or `control` in the request doesn't match the node's, which the message also gives. |
 | PipeWire runs again | A unit was left out of the `mask` command. |
 
 ## Learn more

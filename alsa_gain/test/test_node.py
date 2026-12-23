@@ -178,3 +178,31 @@ def test_gain_and_mute_are_set_and_published_separately(card):
         node.thread.join(5)
         node.destroy_node()
         rclpy.try_shutdown()
+
+
+@pytest.fixture
+def ready_node(card):
+    """Give a node whose mixer is ready, and that publishes only the changes in a test."""
+    rclpy.init(args=['--ros-args', '-p', 'publish_period:=1000'])
+    node = alsa_gain.AlsaGainNode()
+    end = time.monotonic() + 10
+    while not node.mixer_thread.ready and time.monotonic() < end:
+        time.sleep(0.005)
+    yield node
+    node.mixer_thread.close()
+    node.thread.join(5)
+    node.destroy_node()
+    rclpy.try_shutdown()
+
+
+@pytest.mark.parametrize('control, device', [('Speaker', 'default'), ('Master', '')])
+def test_unmatched_request_is_logged(ready_node, capfd, control, device):
+    ready_node.handle_set_gain(AlsaGain(control='Master', device='default', percent=[40]))
+    assert 'Ignoring' not in ''.join(capfd.readouterr())
+    for _ in range(3):
+        ready_node.handle_set_mute(AlsaMute(control=control, device=device, muted=True))
+    log = ''.join(capfd.readouterr())
+    assert log.count(
+        f"Ignoring a request for control '{control}' on device '{device}': this node has "
+        "control 'Master' on device 'default'") == 1  # throttled
+    assert not ready_node.mixer_thread.muted

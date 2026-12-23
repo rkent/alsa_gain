@@ -105,7 +105,14 @@ class AlsaGainNode(Node):
         if not self.mixer_thread.ready:
             self.get_logger().warning('Mixer not ready yet, ignoring the request.')
             return False
-        return msg.device == self.device and self.is_our_control(msg.control)
+        if msg.device == self.device and self.is_our_control(msg.control):
+            return True
+        # Not a warning, as the request may be for another node on the same topic
+        self.get_logger().info(
+            f"Ignoring a request for control '{msg.control}' on device '{msg.device}': this "
+            f"node has control '{self.mixer_thread.control}' on device '{self.device}'",
+            throttle_duration_sec=5.0)
+        return False
 
     def is_our_control(self, control: str) -> bool:
         """

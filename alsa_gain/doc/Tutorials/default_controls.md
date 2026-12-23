@@ -194,8 +194,8 @@ muted: true
 Publish the request again with `muted: false` to unmute.
 
 > **`device` and `control` must match the node's.** The node ignores requests for another device or
-> control, without a message. If nothing happens, check these first: leaving out `device` has this
-> effect.
+> control. If nothing happens, look for `Ignoring a request` in the node's terminal: leaving out
+> `device` has this effect.
 
 ## 5. Capture: read and set the mike gain
 
@@ -318,7 +318,8 @@ amixer sset Capture 100% cap
 |---|---|
 | `Invalid control '...' for device 'default'` and the node exits | The device has no control of that name. The next line of the log lists those it has. |
 | `Cannot open the mixer of device '...'` and the node exits | The device name is wrong. The log lists the devices found. |
-| A request has no effect, and the node logs nothing | `device` or `control` in the request doesn't match the node's, or the request went to the other node's topic. |
+| `Ignoring a request for control '...' on device '...'` | `device` or `control` in the request doesn't match the node's, which the message also gives. |
+| A request has no effect, and the node logs nothing | The request went to the other node's topic. |
 | `Ignoring the request: volume ... is not between 0 and 100 percent` | `percent` is out of range. |
 | The volume changes, but on the wrong speakers or mike | `default` follows the desktop's sound settings. Choose the output or input there. |
 

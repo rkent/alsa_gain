@@ -118,7 +118,7 @@ and which one the node would choose, run [`list_controls`](../Scripts/list_contr
 
 ## Notes
 
-- The node will only respond to `alsa_gain_set` and `alsa_mute_set` messages that match the configured `device`, and whose `control` is the node's control, with its index if it has one. So with `control` `"auto"`, a request may name `"auto"` (or leave it empty), or the control chosen
+- The node will only respond to `alsa_gain_set` and `alsa_mute_set` messages that match the configured `device`, and whose `control` is the node's control, with its index if it has one. So with `control` `"auto"`, a request may name `"auto"` (or leave it empty), or the control chosen. It logs a request that doesn't match, at most once every 5 seconds
 - A gain request's `percent` is one value for every channel, or a value per channel, each 0 to 100. The node ignores, with a warning, a request with another number of values (or none) or a value out of range
 - Volume changes are only applied if they differ from the current value to minimize ALSA calls
 - If the device or control cannot be opened, or fails later, such as when a USB sound card is unplugged, the node logs why and exits with status 1
