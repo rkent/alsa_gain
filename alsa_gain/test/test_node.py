@@ -31,6 +31,9 @@ class FakeMixer:
     unplugged = False
     fd = None
 
+    def volumecap(self):
+        return ['Playback Volume']
+
     def switchcap(self):
         return ['Playback Mute']
 

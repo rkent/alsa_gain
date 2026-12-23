@@ -101,9 +101,12 @@ ros2 run alsa_gain alsa_gain --ros-args -p device:=hw:CARD=PCH -p control:='Inpu
 
 With `control` set to `"auto"`, the node chooses the control when it opens the device:
 
-1. the first of `Master`, `Speaker`, `PCM`, `Headphone` and `Capture` that the device has;
+1. the first of `Master`, `Speaker`, `PCM` and `Headphone` that the device has with a volume, and
+   not only a mute switch;
 2. otherwise, the first control with a playback volume;
-3. otherwise, the first control with any volume, such as a capture-only `softvol` control.
+3. otherwise, `Capture`, if it has a volume;
+4. otherwise, the first control with a capture volume, such as a capture-only `softvol` control;
+5. otherwise, the first control with any volume, such as a mike boost.
 
 The node logs the control chosen and the device's controls. To see every device's controls,
 and which one the node would choose, run [`list_controls`](../Scripts/list_controls.md)

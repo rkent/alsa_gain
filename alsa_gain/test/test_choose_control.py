@@ -34,7 +34,7 @@ def test_is_auto():
 def test_master_preferred():
     # A desktop sound card: Master wins over the other volume controls
     controls = ['Headphone', 'PCM', 'Master', 'Speaker']
-    assert choose_control(controls, caps_from({})) == 'Master'
+    assert choose_control(controls, lambda name: PLAYBACK) == 'Master'
 
 
 def test_speaker_without_master():
@@ -42,6 +42,26 @@ def test_speaker_without_master():
     controls = ['Mic', 'Speaker']
     table = {'Mic': PLAYBACK + CAPTURE, 'Speaker': PLAYBACK}
     assert choose_control(controls, caps_from(table)) == 'Speaker'
+
+
+def test_preferred_control_without_a_volume():
+    # A laptop's Speaker and Headphone can be only mute switches
+    controls = ['Headphone', 'Speaker', 'PCM']
+    assert choose_control(controls, caps_from({'PCM': PLAYBACK})) == 'PCM'
+
+
+def test_playback_volume_before_capture():
+    controls = ['Capture', 'Digital']
+    table = {'Capture': CAPTURE, 'Digital': PLAYBACK}
+    assert choose_control(controls, caps_from(table)) == 'Digital'
+
+
+def test_capture_before_other_capture_volumes_and_boost():
+    controls = ['Mic Boost', 'Dmic0', 'Capture']
+    table = {'Mic Boost': ['Volume'], 'Dmic0': CAPTURE, 'Capture': CAPTURE}
+    assert choose_control(controls, caps_from(table)) == 'Capture'
+    assert choose_control(controls[:2], caps_from(table)) == 'Dmic0'
+    assert choose_control(controls[:1], caps_from(table)) == 'Mic Boost'
 
 
 def test_playback_volume_before_capture_volume():

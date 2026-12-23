@@ -31,8 +31,8 @@ logger = logging.getLogger(__name__)
 # Control names that ask for the control to be found automatically
 AUTO_CONTROLS = ('auto', '')
 
-# Usual names of a device's main volume control, most preferred first
-PREFERRED_CONTROLS = ('Master', 'Speaker', 'PCM', 'Headphone', 'Capture')
+# Usual names of a device's main playback volume control, most preferred first
+PREFERRED_CONTROLS = ('Master', 'Speaker', 'PCM', 'Headphone')
 
 # Switches, as alsaaudio.Mixer.switchcap() names them: a playback switch mutes, a capture
 # switch turns recording on and off
@@ -102,19 +102,26 @@ def choose_control(controls: list[str], volume_caps) -> str | None:
     """
     Choose the main volume control from a device's controls.
 
-    The first control in PREFERRED_CONTROLS that the device has wins. Otherwise, the first
-    control with a playback volume, then the first with any volume, in the device's order.
+    The first control in PREFERRED_CONTROLS that the device has with a volume wins: some
+    have only a mute switch. Otherwise, the first control with a playback volume, then
+    Capture, then the first with a capture volume, then the first with any volume, such as a
+    mike boost, in the device's order.
 
     volume_caps(name) returns the control's volume capabilities, as
     alsaaudio.Mixer.volumecap() does (e.g. ['Playback Volume', 'Joined Playback Volume']).
     Return None if no control has a volume.
     """
-    for name in PREFERRED_CONTROLS:
-        if name in controls:
-            return name
     caps = {name: volume_caps(name) for name in controls}
+    for name in PREFERRED_CONTROLS:
+        if any(cap in ('Volume', 'Playback Volume') for cap in caps.get(name, [])):
+            return name
     for name in controls:
-        if any(cap in ('Volume', 'Playback Volume') for cap in caps[name]):
+        if 'Playback Volume' in caps[name]:
+            return name
+    if 'Capture Volume' in caps.get('Capture', []):
+        return 'Capture'
+    for name in controls:
+        if 'Capture Volume' in caps[name]:
             return name
     for name in controls:
         if caps[name]:
