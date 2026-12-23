@@ -146,7 +146,6 @@ device: default
 percent:
 - 30
 - 30
-muted: false
 ---
 ```
 
@@ -157,7 +156,7 @@ volume slider or keys, and a new message appears at once.
 
 ```bash
 ros2 topic pub --once /alsa_gain_set alsa_gain_msgs/msg/AlsaGain \
-  "{control: Master, device: default, percent: [25], muted: false}"
+  "{control: Master, device: default, percent: [25]}"
 ```
 
 Terminal 2 shows the new volume, and so do `amixer sget Master` and the desktop's volume slider.
@@ -167,21 +166,32 @@ One value in `percent` sets every channel. Give one per channel to set them sepa
 
 ```bash
 ros2 topic pub --once /alsa_gain_set alsa_gain_msgs/msg/AlsaGain \
-  "{control: Master, device: default, percent: [20, 30], muted: false}"
+  "{control: Master, device: default, percent: [20, 30]}"
 ```
 
-To mute without changing the volume, leave out `percent`:
+Muting has a message and topics of its own. The node publishes the mute state on `/alsa_mute`, and
+sets it from requests on `/alsa_mute_set`:
 
 ```bash
-ros2 topic pub --once /alsa_gain_set alsa_gain_msgs/msg/AlsaGain \
+ros2 topic pub --once /alsa_mute_set alsa_gain_msgs/msg/AlsaMute \
   "{control: Master, device: default, muted: true}"
 ```
 
-Publish it again with `muted: false` to unmute.
+Muting leaves the volume alone, and setting the volume of a muted control leaves it muted. To see
+the mute state:
 
-> **Every request sets `muted`.** In a ROS message, a field that you leave out has its default
-> value, which is false for `muted`. So a request with only a `percent` also unmutes. To change
-> the volume of a muted control and keep it muted, include `muted: true`.
+```bash
+ros2 topic echo --once /alsa_mute
+```
+
+```
+control: Master
+device: default
+muted: true
+---
+```
+
+Publish the request again with `muted: false` to unmute.
 
 > **`device` and `control` must match the node's.** The node ignores requests for another device or
 > control, without a message. If nothing happens, check these first: leaving out `device` has this
@@ -197,7 +207,8 @@ node's:
 ros2 run alsa_gain alsa_gain --ros-args -r __ns:=/mic -p control:=Capture
 ```
 
-Its topics are `/mic/alsa_gain` and `/mic/alsa_gain_set`:
+Its topics are `/mic/alsa_gain` and `/mic/alsa_gain_set`, and `/mic/alsa_mute` and
+`/mic/alsa_mute_set`:
 
 ```bash
 ros2 topic echo --once /mic/alsa_gain
@@ -209,7 +220,6 @@ device: default
 percent:
 - 100
 - 100
-muted: false
 ---
 ```
 
@@ -237,7 +247,7 @@ Leave the meter running, and set the gain from another terminal:
 
 ```bash
 ros2 topic pub --once /mic/alsa_gain_set alsa_gain_msgs/msg/AlsaGain \
-  "{control: Capture, device: default, percent: [50], muted: false}"
+  "{control: Capture, device: default, percent: [50]}"
 ```
 
 The meter drops. Try several values while making the sound that you are interested in, such as
@@ -274,7 +284,7 @@ even room sound clipped. At 50% it was about 17 dB lower.
 For a capture control, `muted` means that recording is off:
 
 ```bash
-ros2 topic pub --once /mic/alsa_gain_set alsa_gain_msgs/msg/AlsaGain \
+ros2 topic pub --once /mic/alsa_mute_set alsa_gain_msgs/msg/AlsaMute \
   "{control: Capture, device: default, muted: true}"
 ```
 

@@ -8,13 +8,17 @@ ROS2 node for monitoring and controlling ALSA mixer volume levels. This node pub
 
 | Topic | Message Type | Description |
 |-------|--------------|-------------|
-| `alsa_gain` | `alsa_gain_msgs/msg/AlsaGain` | Publishes current volume percentage and mute status |
+| `alsa_gain` | `alsa_gain_msgs/msg/AlsaGain` | Publishes the current volume percentage |
+| `alsa_mute` | `alsa_gain_msgs/msg/AlsaMute` | Publishes the current mute status |
+
+Both are published every `publish_period` seconds, and whenever either changes.
 
 ## Subscribers
 
 | Topic | Message Type | Description |
 |-------|--------------|-------------|
-| `alsa_gain_set` | `alsa_gain_msgs/msg/AlsaGain` | Receives requests to set volume percentage or mute status |
+| `alsa_gain_set` | `alsa_gain_msgs/msg/AlsaGain` | Receives requests to set the volume percentage, which leave the mute status alone |
+| `alsa_mute_set` | `alsa_gain_msgs/msg/AlsaMute` | Receives requests to set the mute status, which leave the volume alone |
 
 ## Parameters
 
@@ -22,7 +26,7 @@ ROS2 node for monitoring and controlling ALSA mixer volume levels. This node pub
 |-----------|------|---------|-------------|
 | `control` | string | `"auto"` | Name of the ALSA mixer control to monitor/control, `Name,index` for one of several controls of one name: `Capture,1` for what `amixer` reports as `'Capture',1` (see [below](#controls-with-the-same-name)), or `"auto"` (or empty) to choose the device's main volume control (see below) |
 | `device` | string | `"default"` | Name of the [mixer device](#mixer-devices) that has the control, such as `default` or `hw:CARD=PCH`. If it cannot be opened, the node logs the mixer devices it finds |
-| `publish_period` | double or integer | `5.0` | Seconds between publications of the gain, which is also published whenever it changes. Must be positive |
+| `publish_period` | double or integer | `5.0` | Seconds between publications of the gain and mute status, which are also published whenever they change. Must be positive |
 
 ## Example Usage
 
@@ -61,8 +65,8 @@ which can have a volume, a mute switch or both. ALSA calls these simple mixer co
 `muted` is the control's switch. For a playback control, such as `Master`, that is its mute
 switch. A capture control, such as `Capture` or a USB mike's `Mic`, has a capture switch
 instead, which turns recording on and off: the node reports it as muted when it is off on every
-channel (`amixer` shows `[off]`), and a request with `muted` true turns recording off, false
-on. A control with neither switch is reported as unmuted, with a warning, and a request cannot
+channel (`amixer` shows `[off]`), and a request on `alsa_mute_set` with `muted` true turns
+recording off, false on. A control with neither switch is reported as unmuted, with a warning, and a request cannot
 mute it.
 
 ## Controls with the same name
@@ -74,7 +78,7 @@ index: `amixer` and [`list_controls`](../Scripts/list_controls.md) write the pai
 
 alsa_gain combines the two into one string, `Name,index`: **where `amixer` reports
 `'Capture',1`, use `Capture,1`**. This one string is what the `control` parameter takes, what
-the node publishes in `control`, and what a request on `alsa_gain_set` gives.
+the node publishes in `control`, and what a request on `alsa_gain_set` or `alsa_mute_set` gives.
 
 | `amixer` / `list_controls` | alsa_gain `control` | Control |
 |---|---|---|
@@ -114,8 +118,8 @@ and which one the node would choose, run [`list_controls`](../Scripts/list_contr
 
 ## Notes
 
-- The node will only respond to `alsa_gain_set` messages that match the configured `device`, and whose `control` is the node's control, with its index if it has one. So with `control` `"auto"`, a request may name `"auto"` (or leave it empty), or the control chosen
-- A request's `percent` is empty to leave the volume alone, one value for every channel, or a value per channel, each 0 to 100. The node ignores, with a warning, a request with another number of values or a value out of range
+- The node will only respond to `alsa_gain_set` and `alsa_mute_set` messages that match the configured `device`, and whose `control` is the node's control, with its index if it has one. So with `control` `"auto"`, a request may name `"auto"` (or leave it empty), or the control chosen
+- A gain request's `percent` is one value for every channel, or a value per channel, each 0 to 100. The node ignores, with a warning, a request with another number of values (or none) or a value out of range
 - Volume changes are only applied if they differ from the current value to minimize ALSA calls
 - If the device or control cannot be opened, or fails later, such as when a USB sound card is unplugged, the node logs why and exits with status 1
 - Each publication is logged at DEBUG; run with `--ros-args --log-level alsa_gain_node:=debug` to see them

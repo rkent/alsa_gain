@@ -16,7 +16,7 @@
 import logging
 import threading
 
-from alsa_gain_msgs.msg import AlsaGain
+from alsa_gain_msgs.msg import AlsaGain, AlsaMute
 
 from rcl_interfaces.msg import ParameterDescriptor
 import rclpy
@@ -35,11 +35,18 @@ class AlsaGainNode(Node):
     def __init__(self):
         super().__init__('alsa_gain_node')
 
-        self.publisher = self.create_publisher(AlsaGain, 'alsa_gain', 10)
-        self.subscriber = self.create_subscription(
+        self.gain_publisher = self.create_publisher(AlsaGain, 'alsa_gain', 10)
+        self.mute_publisher = self.create_publisher(AlsaMute, 'alsa_mute', 10)
+        self.gain_subscriber = self.create_subscription(
             AlsaGain,
             'alsa_gain_set',
             self.handle_set_gain,
+            10
+        )
+        self.mute_subscriber = self.create_subscription(
+            AlsaMute,
+            'alsa_mute_set',
+            self.handle_set_mute,
             10
         )
 
@@ -64,29 +71,41 @@ class AlsaGainNode(Node):
         )
 
         # guard condition used to trigger publish on changes
-        self.publish_guard = self.create_guard_condition(self.publish_gain)
+        self.publish_guard = self.create_guard_condition(self.publish_state)
         # Initialize the ALSA Mixer object
         self.mixer_thread = MixerThread(
             self.control, self.device, self.publish_guard, log=self.get_logger())
         self.thread = threading.Thread(target=self.mixer_thread.run)
         self.thread.start()
 
-        # Publish the gain every publish_period seconds, as well as when it changes
-        self.timer = self.create_timer(float(publish_period), self.refresh_gain)
+        # Publish the gain and mute state every publish_period seconds, as well as when they change
+        self.timer = self.create_timer(float(publish_period), self.refresh_state)
 
     def handle_set_gain(self, msg: AlsaGain):
-        if not self.mixer_thread.ready:
-            self.get_logger().warning('Mixer not ready yet, cannot set gain.')
-            return
-        if msg.device != self.device or not self.is_our_control(msg.control):
+        """Set the control's volume, leaving its mute state alone."""
+        if not self.accepts(msg):
             return
         percent = list(msg.percent)
-        muted = msg.muted
-        self.get_logger().info(
-            f'Received Set Gain Request: percent: {percent}, muted: {muted}'
-        )
+        self.get_logger().info(f'Received Set Gain Request: percent: {percent}')
+        if not percent:
+            self.get_logger().warning('Ignoring the request: it has no percent')
+            return
         # The thread sets only what differs, to prevent excessive ALSA calls and ROS messages
-        self.mixer_thread.request(percent, muted)
+        self.mixer_thread.request(volume=percent)
+
+    def handle_set_mute(self, msg: AlsaMute):
+        """Set the control's mute state, leaving its volume alone."""
+        if not self.accepts(msg):
+            return
+        self.get_logger().info(f'Received Set Mute Request: muted: {msg.muted}')
+        self.mixer_thread.request(muted=msg.muted)
+
+    def accepts(self, msg: AlsaGain | AlsaMute) -> bool:
+        """Tell whether a request can be handled now, and is for this device and control."""
+        if not self.mixer_thread.ready:
+            self.get_logger().warning('Mixer not ready yet, ignoring the request.')
+            return False
+        return msg.device == self.device and self.is_our_control(msg.control)
 
     def is_our_control(self, control: str) -> bool:
         """
@@ -97,26 +116,28 @@ class AlsaGainNode(Node):
         """
         return means_control(control, self.control, self.mixer_thread.control)
 
-    def refresh_gain(self):
-        """Have the mixer thread read the control again, which then publishes its gain."""
+    def refresh_state(self):
+        """Have the mixer thread read the control again, which then publishes its state."""
         if self.mixer_thread.ready:
             self.mixer_thread.refresh()
         else:
-            self.publish_gain()
+            self.publish_state()
 
-    def publish_gain(self):
+    def publish_state(self):
+        """Publish the control's gain and its mute state, each on its own topic."""
         if self.mixer_thread.failed:
             raise MixerFailed()
         if not self.mixer_thread.ready:
             self.get_logger().debug('Mixer not ready yet, skipping publish.')
             return
-        msg = AlsaGain()
-        msg.control = self.mixer_thread.control
-        msg.device = self.device
-        msg.percent = self.mixer_thread.volume
-        msg.muted = self.mixer_thread.muted
-        self.publisher.publish(msg)
-        self.get_logger().debug(f'Published gain: {list(msg.percent)}%, muted: {msg.muted}')
+        control = self.mixer_thread.control
+        volume = self.mixer_thread.volume
+        muted = self.mixer_thread.muted
+        self.gain_publisher.publish(
+            AlsaGain(control=control, device=self.device, percent=volume))
+        self.mute_publisher.publish(
+            AlsaMute(control=control, device=self.device, muted=muted))
+        self.get_logger().debug(f'Published gain: {volume}%, muted: {muted}')
 
 
 def main(args=None):

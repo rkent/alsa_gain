@@ -6,7 +6,7 @@ setting up a mike.
 
 | Executable | What it does |
 |---|---|
-| [`alsa_gain`](doc/Nodes/alsa_gain_node.md) | Runs `alsa_gain_node`. It publishes a mixer control's volume and mute state on `alsa_gain`, every `publish_period` seconds and whenever they change, and sets them from requests on `alsa_gain_set`. The messages are `alsa_gain_msgs/msg/AlsaGain`. |
+| [`alsa_gain`](doc/Nodes/alsa_gain_node.md) | Runs `alsa_gain_node`. It publishes a mixer control's volume on `alsa_gain` and its mute state on `alsa_mute`, every `publish_period` seconds and whenever they change, and sets them from requests on `alsa_gain_set` and `alsa_mute_set`. The messages are `AlsaGain` and `AlsaMute`, from `alsa_gain_msgs`. |
 | [`list_controls`](doc/Scripts/list_controls.md) | Lists the mixer devices and their controls, with each control's volume and switches, and marks the one the node chooses with `control:=auto`. |
 | [`level_meter`](doc/Scripts/level_meter.md) | Shows a capture device's level in dBFS as you speak, to help set a mike's gain. |
 | [`reset_control`](doc/Scripts/reset_control.md) | Replaces an ALSA user control, such as a `softvol` control, after its configuration changes. |
@@ -19,7 +19,7 @@ ros2 run alsa_gain alsa_gain
 ros2 topic echo /alsa_gain
 ```
 
-[`audio2`](https://github.com/rkent/audio2)'s `alsa_gain.launch.py` reports a control's gain once, after optionally setting it.
+[`audio2`](https://github.com/rkent/audio2)'s `alsa_gain.launch.py` reports a control's gain and mute state once, after optionally setting them.
 
 New to ALSA? Start with the tutorials:
 

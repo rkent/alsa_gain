@@ -14,6 +14,7 @@ find_package(rosidl_default_generators REQUIRED)
 
 set(msg_files
   "msg/AlsaGain.msg"
+  "msg/AlsaMute.msg"
 )
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)

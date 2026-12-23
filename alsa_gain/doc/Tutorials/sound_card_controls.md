@@ -223,7 +223,7 @@ ros2 topic echo /alsa_gain
 
 ```bash
 ros2 topic pub --once /alsa_gain_set alsa_gain_msgs/msg/AlsaGain \
-  "{control: Master, device: 'hw:CARD=PCH', percent: [45], muted: false}"
+  "{control: Master, device: 'hw:CARD=PCH', percent: [45]}"
 ```
 
 ```
@@ -231,7 +231,6 @@ control: Master
 device: hw:CARD=PCH
 percent:
 - 45
-muted: false
 ---
 ```
 
@@ -266,7 +265,7 @@ Then set the gain:
 
 ```bash
 ros2 topic pub --once /mic/alsa_gain_set alsa_gain_msgs/msg/AlsaGain \
-  "{control: Capture, device: 'hw:CARD=PCH', percent: [60], muted: false}"
+  "{control: Capture, device: 'hw:CARD=PCH', percent: [60]}"
 ```
 
 As in the first tutorial, aim for an RMS level of around -18 to -12 dBFS for the sound that you are

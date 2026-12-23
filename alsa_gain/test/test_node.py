@@ -19,7 +19,7 @@ import threading
 import time
 
 from alsa_gain import alsa_gain, mixer_thread
-from alsa_gain_msgs.msg import AlsaGain
+from alsa_gain_msgs.msg import AlsaGain, AlsaMute
 import pytest
 import rclpy
 
@@ -90,8 +90,10 @@ def test_quick_requests_then_unplugged(card, monkeypatch):
             while not node.mixer_thread.ready and time.monotonic() < end:
                 time.sleep(0.005)
             for percent, muted in ([20], True), ([40], False), ([30], True), ([40], True):
-                node.handle_set_gain(AlsaGain(
-                    control='Master', device='default', percent=percent, muted=muted))
+                node.handle_set_gain(
+                    AlsaGain(control='Master', device='default', percent=percent))
+                node.handle_set_mute(
+                    AlsaMute(control='Master', device='default', muted=muted))
             while (fake.volume, fake.mute) != ([40, 40], [1, 1]) and time.monotonic() < end:
                 time.sleep(0.005)
             time.sleep(0.05)
@@ -129,3 +131,50 @@ def test_publish_period_integer_or_double(card, value, seconds):
 @pytest.mark.parametrize('value', ['0', '-1.0', 'fast', 'true'])
 def test_invalid_publish_period_exits(card, value):
     assert alsa_gain.main(['--ros-args', '-p', f'publish_period:={value}']) == 1
+
+
+def test_gain_and_mute_are_set_and_published_separately(card):
+    fake, _ = card
+    rclpy.init(args=[])
+    node = alsa_gain.AlsaGainNode()
+    gains = []
+    mutes = []
+    node.create_subscription(AlsaGain, 'alsa_gain', gains.append, 10)
+    node.create_subscription(AlsaMute, 'alsa_mute', mutes.append, 10)
+    set_gain = node.create_publisher(AlsaGain, 'alsa_gain_set', 10)
+    set_mute = node.create_publisher(AlsaMute, 'alsa_mute_set', 10)
+
+    def spin_until(volume, muted):
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=0.05)
+            if (gains and mutes and list(gains[-1].percent) == volume
+                    and mutes[-1].muted is muted):
+                return
+        raise AssertionError(f'{gains} {mutes}, not {volume} {muted}')
+
+    ours = {'control': 'Master', 'device': 'default'}
+    try:
+        end = time.monotonic() + 10
+        while not (node.mixer_thread.ready and set_gain.get_subscription_count()
+                   and set_mute.get_subscription_count()) and time.monotonic() < end:
+            rclpy.spin_once(node, timeout_sec=0.05)
+        set_mute.publish(AlsaMute(muted=True, **ours))
+        spin_until([40, 40], True)
+        set_gain.publish(AlsaGain(percent=[25], **ours))
+        spin_until([25, 25], True)  # still muted
+        set_gain.publish(AlsaGain(**ours))  # no percent: ignored
+        set_mute.publish(AlsaMute(muted=False, control='Master', device='other'))
+        set_mute.publish(AlsaMute(muted=False, control='Speaker', device='default'))
+        set_gain.publish(AlsaGain(percent=[30], **ours))
+        spin_until([30, 30], True)
+        set_mute.publish(AlsaMute(muted=False, **ours))
+        spin_until([30, 30], False)
+        assert (fake.volume, fake.mute) == ([30, 30], [0, 0])
+        assert (gains[-1].control, gains[-1].device) == ('Master', 'default')
+        assert (mutes[-1].control, mutes[-1].device) == ('Master', 'default')
+    finally:
+        node.mixer_thread.close()
+        node.thread.join(5)
+        node.destroy_node()
+        rclpy.try_shutdown()

@@ -280,13 +280,14 @@ class MixerThread:
         """Ask the thread to read the control again and trigger publish_guard. Thread-safe."""
         self.send({'command': 'refresh'})
 
-    def request(self, volume: list[int], muted: bool) -> None:
+    def request(self, volume: list[int] | None = None, muted: bool | None = None) -> None:
         """
-        Ask the thread to set the volume and mute state, where they differ. Thread-safe.
+        Ask the thread to set the volume or mute state, where they differ. Thread-safe.
 
-        volume is as volume_to_set takes it. The thread compares the request with the
-        control's state once it has handled the requests before it: the volume and muted
-        properties do not have those yet. It logs and ignores a request that is not valid.
+        volume is as volume_to_set takes it. None leaves the volume or mute state alone. The
+        thread compares the request with the control's state once it has handled the requests
+        before it: the volume and muted properties do not have those yet. It logs and ignores a
+        request that is not valid.
         """
         self.send({'command': 'request', 'volume': volume, 'mute': muted})
 
@@ -587,17 +588,17 @@ class MixerThread:
         self.settling = True
         return True
 
-    def handle_request(self, volume: list[int], muted: bool, mixer) -> bool:
+    def handle_request(self, volume: list[int] | None, muted: bool | None, mixer) -> bool:
         """Set what a request changes, compared with mixer; return whether it set anything."""
         try:
-            volume = volume_to_set(mixer.getvolume(), volume)
+            volume = volume_to_set(mixer.getvolume(), volume or [])
         except ValueError as error:
             self.log.warning(f'Ignoring the request: {error}')
             return False
         changed = False
         if volume is not None:
             changed = self.handle_command({'command': 'set_volume', 'volume': volume}, mixer)
-        if self.read_muted(mixer) != muted:
+        if muted is not None and self.read_muted(mixer) != muted:
             changed = self.handle_command({'command': 'set_mute', 'mute': muted}, mixer)
         return changed
 
