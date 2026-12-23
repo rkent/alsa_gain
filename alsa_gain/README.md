@@ -21,6 +21,9 @@ ros2 topic echo /alsa_gain
 
 [`audio2`](https://github.com/rkent/audio2)'s `alsa_gain.launch.py` reports a control's gain once, after optionally setting it.
 
+New to ALSA? Start with the tutorial,
+[The default playback and capture controls](doc/Tutorials/default_controls.md).
+
 ## Installing
 
 The package is Linux-only. It needs pyalsaaudio (`python3-alsaaudio`), and `alsa-utils` for
