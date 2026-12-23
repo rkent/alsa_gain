@@ -6,6 +6,9 @@
   <description>Set gain on audio sources and sinks using alsa controls</description>
   <maintainer email="kent@caspia.com">R. Kent James</maintainer>
   <license>Apache-2.0</license>
+  <url type="website">https://github.com/rkent/alsa_gain</url>
+  <url type="repository">https://github.com/rkent/alsa_gain</url>
+  <url type="bugtracker">https://github.com/rkent/alsa_gain/issues</url>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

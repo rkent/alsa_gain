@@ -38,6 +38,15 @@ rosdep install --from-paths src --ignore-src -y
 colcon build --packages-up-to alsa_gain
 ```
 
+This works on Ubuntu and Debian. RHEL, and Fedora after 41, have no `python3-alsaaudio` package, so
+there will be no binary (RPM) packages of `alsa_gain` for them. To build it there, install
+[pyalsaaudio](https://github.com/larsimmisch/pyalsaaudio) with pip, and have rosdep skip it:
+
+```bash
+python3 -m pip install pyalsaaudio
+rosdep install --from-paths src --ignore-src -y --skip-keys python3-alsaaudio
+```
+
 For setting up ALSA devices and their gain controls, see `audio2`'s
 [Linux audio](https://github.com/rkent/audio2/blob/main/audio2/doc/linux_audio.md) and [ALSA configuration](https://github.com/rkent/audio2/blob/main/audio2/doc/alsa_config.md)
 guides.

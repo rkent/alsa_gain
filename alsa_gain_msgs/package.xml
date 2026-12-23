@@ -6,6 +6,9 @@
   <description>Msgs used with the alsa_gain package</description>
   <maintainer email="kent@caspia.com">R. Kent James</maintainer>
   <license>Apache-2.0</license>
+  <url type="website">https://github.com/rkent/alsa_gain</url>
+  <url type="repository">https://github.com/rkent/alsa_gain</url>
+  <url type="bugtracker">https://github.com/rkent/alsa_gain/issues</url>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>rosidl_default_generators</buildtool_depend>
