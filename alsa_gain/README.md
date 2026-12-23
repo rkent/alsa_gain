@@ -16,7 +16,7 @@ ros2 run alsa_gain alsa_gain
 ros2 topic echo /alsa_gain
 ```
 
-`audio2`'s `alsa_gain.launch.py` reports a control's gain once, after optionally setting it.
+[`audio2`](https://github.com/rkent/audio2)'s `alsa_gain.launch.py` reports a control's gain once, after optionally setting it.
 
 ## Installing
 
@@ -29,5 +29,5 @@ colcon build --packages-up-to alsa_gain
 ```
 
 For setting up ALSA devices and their gain controls, see `audio2`'s
-[Linux audio](../audio2/doc/linux_audio.md) and [ALSA configuration](../audio2/doc/alsa_config.md)
+[Linux audio](https://github.com/rkent/audio2/blob/main/audio2/doc/linux_audio.md) and [ALSA configuration](https://github.com/rkent/audio2/blob/main/audio2/doc/alsa_config.md)
 guides.

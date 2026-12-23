@@ -1,0 +1,8 @@
+build/
+install/
+log/
+*.pcd
+*.pyc
+.env
+venv/
+
