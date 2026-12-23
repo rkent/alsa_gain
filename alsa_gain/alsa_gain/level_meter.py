@@ -27,6 +27,7 @@ python3 alsa_gain/alsa_gain/level_meter.py.
 
 import argparse
 import array
+from collections import deque
 import math
 import subprocess
 import sys
@@ -82,17 +83,21 @@ class PeakHold:
 
     def __init__(self, channels: int, hold: float):
         self.hold = hold
-        self.peaks = [(-math.inf, 0.0)] * channels  # (level, time)
+        # (level, time) of each peak that may yet be the highest: levels fall, times rise
+        self.peaks = [deque() for _ in range(channels)]
         self.clips = [-math.inf] * channels         # time of the last clip
 
     def update(self, channel: int, peak_db: float, now: float) -> tuple[float, bool]:
         """Record a peak; return the held peak and whether the channel clipped recently."""
-        held, since = self.peaks[channel]
-        if peak_db >= held or now - since > self.hold:
-            self.peaks[channel] = (peak_db, now)
+        peaks = self.peaks[channel]
+        while peaks and peaks[-1][0] <= peak_db:
+            peaks.pop()  # The new peak is as high, and lasts longer
+        peaks.append((peak_db, now))
+        while now - peaks[0][1] > self.hold:
+            peaks.popleft()
         if peak_db >= CLIP_DB:
             self.clips[channel] = now
-        return self.peaks[channel][0], now - self.clips[channel] <= self.hold
+        return peaks[0][0], now - self.clips[channel] <= self.hold
 
 
 def start_capture(device: str, channels: int, rate: int) -> subprocess.Popen:

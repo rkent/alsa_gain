@@ -62,6 +62,16 @@ def test_bar():
     assert bar(0, 0, -60, 10) == '#########|'
 
 
+def test_peak_hold_falls_to_the_next_highest_peak():
+    hold = PeakHold(2, hold=2.0)
+    hold.update(0, -10.0, now=0.0)
+    hold.update(0, -20.0, now=1.0)
+    hold.update(0, -12.0, now=1.5)
+    assert hold.update(0, -40.0, now=2.1) == (-12.0, False)  # 0.6 s old
+    assert hold.update(0, -40.0, now=3.6) == (-40.0, False)
+    assert hold.update(1, -50.0, now=3.6) == (-50.0, False)  # channels are separate
+
+
 def test_peak_hold_and_clip():
     hold = PeakHold(1, hold=2.0)
     assert hold.update(0, -10.0, now=0.0) == (-10.0, False)
