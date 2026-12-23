@@ -14,6 +14,7 @@
 
 # Run alsa mixer polling in a separate thread
 
+from contextlib import contextmanager
 import json
 import logging
 import os
@@ -36,6 +37,9 @@ PREFERRED_CONTROLS = ('Master', 'Speaker', 'PCM', 'Headphone', 'Capture')
 # switch turns recording on and off
 PLAYBACK_SWITCH = ('Mute', 'Joined Mute', 'Playback Mute', 'Joined Playback Mute')
 CAPTURE_SWITCH = ('Capture Mute', 'Joined Capture Mute', 'Capture Exclusive')
+
+# Seconds without an event after a change before the control is read once more
+SETTLE_TIME = 0.1
 
 
 def is_auto(control: str) -> bool:
@@ -194,6 +198,8 @@ class MixerThread:
         self.mute_warned = False
         self.switch = None  # switch_kind() of the control, once it is open
         self._failed = False
+        self.open_mixer = None  # opens another mixer of the control, once it is open
+        self.settling = False  # whether to read the control again after SETTLE_TIME
 
     @property
     def control(self) -> str:
@@ -260,12 +266,48 @@ class MixerThread:
         else:
             self.log.warning('Mixer object is not initialized; cannot set mute.')
 
-    def update_mixer(self) -> None:
-        """Update the mixer status and store in thread-safe properties."""
-        if self.mixer:
-            # Now you can query the mixer for updated information
-            mixer_obj = self.mixer
-            volume = mixer_obj.getvolume(units=aa.VOLUME_UNITS_PERCENTAGE)
+    def refresh(self) -> None:
+        """Ask the thread to read the control again and trigger publish_guard. Thread-safe."""
+        os.write(self.write_fd, (json.dumps({'command': 'refresh'}) + '\n').encode('utf-8'))
+
+    @contextmanager
+    def fresh_mixer(self):
+        """
+        Open the control again, to read or set its present state.
+
+        An open mixer keeps its own copy of the state, updated by events. With PipeWire's ALSA
+        plugin an event can be missing: after amixer sets both channels, the copy keeps the old
+        volume of the second. Reads then report it, and setting that volume does nothing. A
+        newly opened mixer has the present state. If it cannot be opened, this gives the mixer
+        that is watched for events, or None when closing.
+        """
+        mixer = fresh = self.mixer
+        if mixer and self.open_mixer:
+            try:
+                fresh = self.open_mixer()
+            except aa.ALSAAudioError as error:
+                self.log.debug(f'Cannot open the mixer again: {error}')
+        try:
+            yield fresh
+        finally:
+            if fresh is not mixer:
+                fresh.close()
+
+    def update_mixer(self, mixer_obj=None, only_changes: bool = False) -> None:
+        """
+        Read the control's state, store it in thread-safe properties and trigger publish_guard.
+
+        mixer_obj is the mixer to read, by default a newly opened one. With only_changes,
+        publish_guard is triggered only if the state differs from the one stored.
+        """
+        if mixer_obj is None:
+            with self.fresh_mixer() as fresh:
+                if fresh:
+                    self.update_mixer(fresh, only_changes)
+                else:
+                    self.log.debug('No mixer to read.')
+        else:
+            volume = mixer_obj.getvolume()  # Percentages, in every pyalsaaudio version
             try:
                 if self.switch == 'capture':
                     # Muted when recording is off on every channel
@@ -283,14 +325,15 @@ class MixerThread:
                     )
                     self.mute_warned = True
             with self.lock:
+                changed = (volume, muted) != (self._volume, self._muted)
                 self._volume = volume
                 self._muted = muted
+            if only_changes and not changed:
+                return
 
             self.log.debug(f'Mixer event: volume {volume}%, muted {muted}')
             if self.publish_guard:
                 self.publish_guard.trigger()
-        else:
-            self.log.warning('Mixer object is not initialized.')
 
     def register_mixer(self, control: str, device: str) -> bool:
         """
@@ -356,8 +399,12 @@ class MixerThread:
                 f"{f' to {count - 1}' if count > 1 else ''}: it has no '{name}',{index}."
             )
             return False
+
+        def open_mixer():
+            return aa.Mixer(control=name, id=index, device=device)
+
         try:
-            mixer = aa.Mixer(control=name, id=index, device=device)
+            mixer = open_mixer()
         except aa.ALSAAudioError as e:
             self.log.warning(f'Error opening mixer: {e}')
             try:
@@ -373,6 +420,7 @@ class MixerThread:
                 )
             return False
         self.switch = switch_kind(mixer.switchcap())
+        self.open_mixer = open_mixer
 
         # Get the pollable file descriptor and event mask
         # polldescriptors() returns a list of tuples: [(fd, event_mask), ...]
@@ -396,16 +444,17 @@ class MixerThread:
             f"Monitoring '{control_name(name, index)}' control on device '{device}'.")
         return True
 
-    def set_alsa_mute(self, mute: bool, channel: int | None = None) -> None:
-        """Set ALSA mute state for channel or all channels."""
-        if self.mixer:
+    def set_alsa_mute(self, mute: bool, channel: int | None = None, mixer=None) -> None:
+        """Set ALSA mute state for channel or all channels, with mixer or the one watched."""
+        mixer = mixer or self.mixer
+        if mixer:
             self.log.debug(f'Set alsa mute to {mute} channel {channel}')
             try:
                 # A capture switch mutes by turning recording off
                 if self.switch == 'capture':
-                    set_switch, value = self.mixer.setrec, int(not mute)
+                    set_switch, value = mixer.setrec, int(not mute)
                 elif self.switch == 'playback':
-                    set_switch, value = self.mixer.setmute, int(bool(mute))
+                    set_switch, value = mixer.setmute, int(bool(mute))
                 else:
                     raise aa.ALSAAudioError('no switch')
                 if type(channel) is int:
@@ -422,15 +471,16 @@ class MixerThread:
         else:
             self.log.warning('Mixer object is not initialized; cannot set mute.')
 
-    def set_alsa_volume(self, volume: int, channel: int | None = None) -> None:
-        """Set ALSA volume for channel or all channels."""
-        if self.mixer:
+    def set_alsa_volume(self, volume: int, channel: int | None = None, mixer=None) -> None:
+        """Set ALSA volume for channel or all channels, with mixer or the one watched."""
+        mixer = mixer or self.mixer
+        if mixer:
             self.log.debug(f'Set alsa volume to {volume} channel {channel}')
             try:
                 if type(channel) is int:
-                    self.mixer.setvolume(volume, channel=channel)
+                    mixer.setvolume(volume, channel)  # pyalsaaudio 0.8 takes no keywords
                 else:
-                    self.mixer.setvolume(volume)
+                    mixer.setvolume(volume)
             except aa.ALSAAudioError as e:
                 self.log.error(f'Error setting alsa volume: {e}')
         else:
@@ -444,6 +494,7 @@ class MixerThread:
         if self.mixer:
             self.mixer.handleevents()
             self.update_mixer()
+            self.settling = True  # The rest of the change may come without an event
         elif self.shutdown_event.is_set():
             self.log.debug('Mixer event while closing, ignored.')
         else:
@@ -475,40 +526,37 @@ class MixerThread:
                     'Mixer object is not initialized; cannot process message.'
                 )
                 return
-            data = data.decode('utf-8')
             # More than one message could be received; handle them all
-            messages = data.splitlines()
-            for jmessage in messages:
-                self.log.debug(f'Received message: {jmessage}')
-                message = json.loads(jmessage)
-                if message.get('command') == 'set_mute':
-                    mute = message.get('mute', False)
-                    if type(mute) in (list, tuple):
-                        if all(item == mute[0] for item in mute):
-                            self.set_alsa_mute(bool(mute[0]))
-                        else:
-                            for channel in range(len(mute)):
-                                self.set_alsa_mute(bool(mute[channel]), channel)
-                    else:
-                        self.set_alsa_mute(bool(mute))
-                elif message.get('command') == 'set_volume':
-                    volume = message.get('volume', 50)
-                    if type(volume) in (list, tuple):
-                        if all(item == volume[0] for item in volume):
-                            self.set_alsa_volume(int(volume[0]))
-                        else:
-                            for channel in range(len(volume)):
-                                self.set_alsa_volume(
-                                    int(volume[channel]), channel
-                                )
-                    else:
-                        self.set_alsa_volume(int(volume))
-                else:
-                    self.log.warning(
-                        f"Unknown command received: {message.get('command')}"
-                    )
-            # After processing, update mixer status (no event seems to fire)
-            self.update_mixer()
+            messages = [json.loads(line) for line in data.decode('utf-8').splitlines()]
+            with self.fresh_mixer() as mixer:
+                if not mixer:
+                    return  # Closing
+                for message in messages:
+                    self.log.debug(f'Received message: {message}')
+                    self.handle_command(message, mixer)
+                # Read the mixer that was set: a new one may not have the change yet
+                self.update_mixer(mixer)
+
+    def handle_command(self, message: dict, mixer) -> None:
+        """Do what a message from the main thread asks, with mixer."""
+        command = message.get('command')
+        if command == 'refresh':
+            return  # The caller reads the control after every message
+        if command == 'set_mute':
+            set_value, convert, value = self.set_alsa_mute, bool, message.get('mute', False)
+        elif command == 'set_volume':
+            set_value, convert, value = self.set_alsa_volume, int, message.get('volume', 50)
+        else:
+            self.log.warning(f'Unknown command received: {command}')
+            return
+        if type(value) not in (list, tuple):
+            set_value(convert(value), mixer=mixer)
+        elif all(item == value[0] for item in value):
+            set_value(convert(value[0]), mixer=mixer)
+        else:
+            for channel, item in enumerate(value):
+                set_value(convert(item), channel, mixer=mixer)
+        self.settling = True
 
     def run(self):
         """Monitor or initiate ALSA mixer events in thread worker."""
@@ -528,8 +576,12 @@ class MixerThread:
         # Event loop
         self.log.debug('Waiting for mixer events')
         while not self.shutdown_event.is_set():
-            # Wait for events without a timeout
-            ready_list = self.sel.select()
+            # Wait for events, without a timeout unless a change is settling
+            ready_list = self.sel.select(SETTLE_TIME if self.settling else None)
+            if not ready_list and self.settling:
+                self.settling = False
+                self.update_mixer(only_changes=True)
+                continue
             if not ready_list:
                 self.log.debug('Empty ready list, closing')
                 break

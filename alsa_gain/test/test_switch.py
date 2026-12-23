@@ -26,7 +26,7 @@ class FakeMixer:
         self.rec = rec
         self.calls = []
 
-    def getvolume(self, **kwargs):
+    def getvolume(self):  # no units: pyalsaaudio 0.8 (Humble) takes none
         return [50, 50]
 
     def getmute(self):

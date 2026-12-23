@@ -116,4 +116,4 @@ and which one the node would choose, run [`list_controls`](../Scripts/list_contr
 - Volume changes are only applied if they differ from the current value to minimize ALSA calls
 - If the device or control cannot be opened, the node logs why and exits with status 1
 - Each publication is logged at DEBUG; run with `--ros-args --log-level alsa_gain_node:=debug` to see them
-- The node uses a separate thread to monitor mixer events and can publish changes immediately when they occur
+- The node uses a separate thread to monitor mixer events and can publish changes immediately when they occur. It also reads the control again shortly after a change and before each periodic publication, since a sound server does not always report every channel's change

@@ -96,6 +96,7 @@ def test_nothing():
 
 def test_refused_read():
     class Refusing(FakeMixer):
+
         def getvolume(self, pcmtype=aa.PCM_PLAYBACK):
             raise aa.ALSAAudioError('refused')
 

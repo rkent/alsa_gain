@@ -69,7 +69,7 @@ class AlsaGainNode(Node):
         self.thread.start()
 
         # Publish the gain every publish_period seconds, as well as when it changes
-        self.timer = self.create_timer(publish_period, self.publish_gain)
+        self.timer = self.create_timer(publish_period, self.refresh_gain)
 
     def handle_set_gain(self, msg: AlsaGain):
         if not self.mixer_thread.ready:
@@ -103,6 +103,13 @@ class AlsaGainNode(Node):
         'Capture',0 are one control), or with control 'auto', 'auto' (or empty).
         """
         return means_control(control, self.control, self.mixer_thread.control)
+
+    def refresh_gain(self):
+        """Have the mixer thread read the control again, which then publishes its gain."""
+        if self.mixer_thread.ready:
+            self.mixer_thread.refresh()
+        else:
+            self.publish_gain()
 
     def publish_gain(self):
         if self.mixer_thread.failed:
