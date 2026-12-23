@@ -15,12 +15,13 @@
 # Run alsa mixer polling in a separate thread
 
 from contextlib import contextmanager
-import json
 import logging
 import os
+import queue
 import re
 import selectors
 import threading
+import time
 
 import alsaaudio as aa
 
@@ -193,13 +194,16 @@ class MixerThread:
         self.publish_guard = publish_guard
         self._control = control if is_auto(control) else control_name(*parse_control(control))
         self.device = device
-        self.read_fd, self.write_fd = os.pipe()
+        self.commands = queue.SimpleQueue()  # from send to the thread
+        self.read_fd, self.write_fd = os.pipe()  # wakes the thread for a command
+        os.set_blocking(self.write_fd, False)
         self.shutdown_event = threading.Event()
         self.mute_warned = False
         self.switch = None  # switch_kind() of the control, once it is open
         self._failed = False
         self.open_mixer = None  # opens another mixer of the control, once it is open
         self.settling = False  # whether to read the control again after SETTLE_TIME
+        self.set_time = -SETTLE_TIME  # time.monotonic() when the control was last set
 
     @property
     def control(self) -> str:
@@ -215,11 +219,12 @@ class MixerThread:
     def ready(self) -> bool:
         """Tell whether the mixer is open and its volume and mute state read. Thread-safe."""
         with self.lock:
-            return self.mixer is not None and self._volume is not None
+            return (self.mixer is not None and self._volume is not None
+                    and not self._failed)
 
     @property
     def failed(self) -> bool:
-        """Tell whether the mixer could not be opened, so it never will be. Thread-safe."""
+        """Tell whether the mixer could not be opened, or failed later. Thread-safe."""
         with self.lock:
             return self._failed
 
@@ -238,8 +243,7 @@ class MixerThread:
         or a list of ints for per-channel volume.
         """
         if self.mixer and value is not None:
-            message = {'command': 'set_volume', 'volume': value}
-            os.write(self.write_fd, (json.dumps(message) + '\n').encode('utf-8'))
+            self.send({'command': 'set_volume', 'volume': value})
         else:
             self.log.warning('Mixer object is not initialized; cannot set volume.')
 
@@ -260,15 +264,24 @@ class MixerThread:
         self.log.debug(f'Setting muted to {value} in setter')
 
         if self.mixer:
-            message = {'command': 'set_mute', 'mute': value}
-            os.write(self.write_fd, (json.dumps(message) + '\n').encode('utf-8'))
+            self.send({'command': 'set_mute', 'mute': value})
             self.log.debug(f'Property set: muted -> {value}')
         else:
             self.log.warning('Mixer object is not initialized; cannot set mute.')
 
     def refresh(self) -> None:
         """Ask the thread to read the control again and trigger publish_guard. Thread-safe."""
-        os.write(self.write_fd, (json.dumps({'command': 'refresh'}) + '\n').encode('utf-8'))
+        self.send({'command': 'refresh'})
+
+    def request(self, volume: list[int], muted: bool) -> None:
+        """
+        Ask the thread to set the volume and mute state, where they differ. Thread-safe.
+
+        volume is as volume_to_set takes it. The thread compares the request with the
+        control's state once it has handled the requests before it: the volume and muted
+        properties do not have those yet. It logs and ignores a request that is not valid.
+        """
+        self.send({'command': 'request', 'volume': volume, 'mute': muted})
 
     @contextmanager
     def fresh_mixer(self):
@@ -308,22 +321,7 @@ class MixerThread:
                     self.log.debug('No mixer to read.')
         else:
             volume = mixer_obj.getvolume()  # Percentages, in every pyalsaaudio version
-            try:
-                if self.switch == 'capture':
-                    # Muted when recording is off on every channel
-                    muted = not any(mixer_obj.getrec())
-                elif self.switch == 'playback':
-                    muted = all(mixer_obj.getmute())
-                else:
-                    raise aa.ALSAAudioError('no switch')
-            except aa.ALSAAudioError:
-                muted = False  # Assume not muted if unsupported
-                if not self.mute_warned:
-                    self.log.warning(
-                        'The control has no mute or capture switch; '
-                        'assuming unmuted.'
-                    )
-                    self.mute_warned = True
+            muted = self.read_muted(mixer_obj)
             with self.lock:
                 changed = (volume, muted) != (self._volume, self._muted)
                 self._volume = volume
@@ -334,6 +332,24 @@ class MixerThread:
             self.log.debug(f'Mixer event: volume {volume}%, muted {muted}')
             if self.publish_guard:
                 self.publish_guard.trigger()
+
+    def read_muted(self, mixer_obj) -> bool:
+        """Read whether the control is muted, by its playback or capture switch."""
+        try:
+            if self.switch == 'capture':
+                # Muted when recording is off on every channel
+                return not any(mixer_obj.getrec())
+            if self.switch == 'playback':
+                return all(mixer_obj.getmute())
+            raise aa.ALSAAudioError('no switch')
+        except aa.ALSAAudioError:
+            if not self.mute_warned:
+                self.log.warning(
+                    'The control has no mute or capture switch; '
+                    'assuming unmuted.'
+                )
+                self.mute_warned = True
+            return False  # Assume not muted if unsupported
 
     def register_mixer(self, control: str, device: str) -> bool:
         """
@@ -491,8 +507,9 @@ class MixerThread:
         # Read the event to clear the ALSA buffer and get new volume/status
         # We don't necessarily need the return values, but the read() call
         # is necessary to process the event within ALSA's C library.
-        if self.mixer:
-            self.mixer.handleevents()
+        mixer = self.mixer  # close, on the main thread, may set it to None meanwhile
+        if mixer:
+            mixer.handleevents()  # Raises ALSAAudioError if the card is gone: see run
             self.update_mixer()
             self.settling = True  # The rest of the change may come without an event
         elif self.shutdown_event.is_set():
@@ -500,55 +517,58 @@ class MixerThread:
         else:
             self.log.warning('Mixer object is not initialized in event handler.')
 
-    def handle_message_event(self, _) -> None:
-        """Handle pipe data callback when read end is ready."""
-        read_fd = self.read_fd
-        MAX_BUFFER_SIZE = 1024
-        data = os.read(read_fd, MAX_BUFFER_SIZE)
-        self.log.debug(f'Received data from pipe of length {len(data)}')
-        if not data:
-            # If read returns empty bytes, the write end may be closed
-            if self.shutdown_event.is_set():
-                self.log.debug('Main thread closed the pipe. Unregistering selector.')
-                self.sel.unregister(read_fd)
-                os.close(read_fd)
-            else:
-                self.log.debug('Shutdown event not set, continuing message handler.')
-        elif len(data) > MAX_BUFFER_SIZE:
-            self.log.error(f'Data length {len(data)} exceeds buffer size')
-            # The remaining data will be lost
-            while os.read(read_fd, MAX_BUFFER_SIZE):
-                pass
-            return
-        else:
-            if not self.mixer:
-                self.log.warning(
-                    'Mixer object is not initialized; cannot process message.'
-                )
-                return
-            # More than one message could be received; handle them all
-            messages = [json.loads(line) for line in data.decode('utf-8').splitlines()]
-            with self.fresh_mixer() as mixer:
-                if not mixer:
-                    return  # Closing
-                for message in messages:
-                    self.log.debug(f'Received message: {message}')
-                    self.handle_command(message, mixer)
-                # Read the mixer that was set: a new one may not have the change yet
-                self.update_mixer(mixer)
+    def send(self, message: dict) -> None:
+        """
+        Queue a command for the thread and wake it. Thread-safe, and never blocks.
 
-    def handle_command(self, message: dict, mixer) -> None:
-        """Do what a message from the main thread asks, with mixer."""
+        The pipe only wakes the thread. If it is full, a wake-up is waiting already; if the
+        thread has closed its end, the thread has ended and no command can be handled.
+        """
+        self.commands.put(message)
+        try:
+            os.write(self.write_fd, b'.')
+        except (BlockingIOError, BrokenPipeError):
+            pass
+
+    def handle_message_event(self, _) -> None:
+        """Handle the commands queued by send, when the pipe wakes the thread."""
+        os.read(self.read_fd, 1024)  # Before the queue is read, so no command is missed
+        # Just after a change, a newly opened mixer may still have the old state, and setting
+        # that state would do nothing. Commands that come meanwhile are handled with these.
+        self.shutdown_event.wait(max(0.0, self.set_time + SETTLE_TIME - time.monotonic()))
+        messages = []
+        while not self.commands.empty():  # Only this thread takes commands
+            messages.append(self.commands.get())
+        if not messages or self.shutdown_event.is_set():
+            return  # Handled at an earlier wake-up, or closing
+        with self.fresh_mixer() as mixer:
+            if not mixer:
+                return  # Closing
+            publish = False
+            for message in messages:
+                self.log.debug(f'Received message: {message}')
+                publish = self.handle_command(message, mixer) or publish
+            # Read the mixer that was set: a new one may not have the change yet
+            self.update_mixer(mixer, only_changes=not publish)
+
+    def handle_command(self, message: dict, mixer) -> bool:
+        """
+        Do what a command from the main thread asks, with mixer.
+
+        Return whether to publish the state even if it is the one stored.
+        """
         command = message.get('command')
         if command == 'refresh':
-            return  # The caller reads the control after every message
+            return True  # The caller reads the control after every message
+        if command == 'request':
+            return self.handle_request(message['volume'], message['mute'], mixer)
         if command == 'set_mute':
             set_value, convert, value = self.set_alsa_mute, bool, message.get('mute', False)
         elif command == 'set_volume':
             set_value, convert, value = self.set_alsa_volume, int, message.get('volume', 50)
         else:
             self.log.warning(f'Unknown command received: {command}')
-            return
+            return False
         if type(value) not in (list, tuple):
             set_value(convert(value), mixer=mixer)
         elif all(item == value[0] for item in value):
@@ -556,21 +576,53 @@ class MixerThread:
         else:
             for channel, item in enumerate(value):
                 set_value(convert(item), channel, mixer=mixer)
+        self.set_time = time.monotonic()
         self.settling = True
+        return True
+
+    def handle_request(self, volume: list[int], muted: bool, mixer) -> bool:
+        """Set what a request changes, compared with mixer; return whether it set anything."""
+        try:
+            volume = volume_to_set(mixer.getvolume(), volume)
+        except ValueError as error:
+            self.log.warning(f'Ignoring the request: {error}')
+            return False
+        changed = False
+        if volume is not None:
+            changed = self.handle_command({'command': 'set_volume', 'volume': volume}, mixer)
+        if self.read_muted(mixer) != muted:
+            changed = self.handle_command({'command': 'set_mute', 'mute': muted}, mixer)
+        return changed
 
     def run(self):
-        """Monitor or initiate ALSA mixer events in thread worker."""
+        """
+        Monitor or initiate ALSA mixer events in thread worker, until close.
+
+        If the mixer cannot be opened, or fails later (such as when its card is unplugged),
+        set failed and trigger publish_guard, so that the owner sees the failure now.
+        """
+        try:
+            failed = not self.monitor()
+        except Exception as error:  # Any error ends the thread, so the owner must know
+            failed = True
+            if not self.shutdown_event.is_set():
+                self.log.error(
+                    f"Stopped monitoring '{self.control}' on device '{self.device}': {error!r}")
+        if failed and not self.shutdown_event.is_set():
+            with self.lock:
+                self._failed = True
+            if self.publish_guard:
+                self.publish_guard.trigger()
+        self.sel.close()
+        os.close(self.read_fd)
+
+    def monitor(self) -> bool:
+        """Open the mixer and handle events until close; return False if it cannot be opened."""
         # Register the read pipe
         read_data = {'params': self.read_fd, 'callback': self.handle_message_event}
         self.sel.register(self.read_fd, selectors.EVENT_READ, data=read_data)
         if not self.register_mixer(self._control, self.device):
-            with self.lock:
-                self._failed = True
-            if self.publish_guard:
-                self.publish_guard.trigger()  # Let the owner see the failure now
-            self.sel.close()
-            os.close(self.read_fd)
-            return
+            return False
         self.update_mixer()
 
         # Event loop
@@ -582,9 +634,6 @@ class MixerThread:
                 self.settling = False
                 self.update_mixer(only_changes=True)
                 continue
-            if not ready_list:
-                self.log.debug('Empty ready list, closing')
-                break
 
             for key, _ in ready_list:
                 # Retrieve the stored data (mixer object and callback)
@@ -593,7 +642,7 @@ class MixerThread:
 
                 # Call the handler function
                 callback(stored['params'])
-        self.sel.close()
+        return True
 
     def close(self):
         """Clean up resources. Callable from main thread."""

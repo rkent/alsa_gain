@@ -22,11 +22,11 @@ import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 
-from .mixer_thread import means_control, MixerThread, volume_to_set
+from .mixer_thread import means_control, MixerThread
 
 
 class MixerFailed(Exception):
-    """The mixer control could not be opened; the reason has been logged."""
+    """The mixer control could not be opened, or failed later; the reason has been logged."""
 
 
 class AlsaGainNode(Node):
@@ -82,18 +82,8 @@ class AlsaGainNode(Node):
         self.get_logger().info(
             f'Received Set Gain Request: percent: {percent}, muted: {muted}'
         )
-        # Only set changes to prevent excessive ALSA calls and ROS messages
-        try:
-            volume = volume_to_set(self.mixer_thread.volume, percent)
-        except ValueError as e:
-            self.get_logger().warning(f'Ignoring the request: {e}')
-            return
-        if volume is not None:
-            self.mixer_thread.volume = volume
-        s_muted = self.mixer_thread.muted
-        if s_muted != muted:
-            self.get_logger().debug(f'Setting muted to {muted}, from {s_muted}')
-            self.mixer_thread.muted = muted
+        # The thread sets only what differs, to prevent excessive ALSA calls and ROS messages
+        self.mixer_thread.request(percent, muted)
 
     def is_our_control(self, control: str) -> bool:
         """

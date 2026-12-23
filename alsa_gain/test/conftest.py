@@ -19,5 +19,5 @@ import sys
 # These import alsaaudio (pyalsaaudio), which only exists on Linux
 collect_ignore = [] if sys.platform.startswith('linux') else [
     'test_choose_control.py', 'test_control_index.py', 'test_list_controls.py',
-    'test_mixer_device.py', 'test_stale_mixer.py', 'test_switch.py',
+    'test_mixer_device.py', 'test_node.py', 'test_stale_mixer.py', 'test_switch.py',
     'test_volume_to_set.py']

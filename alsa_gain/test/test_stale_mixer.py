@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Tests that the node reports the present volume when its open mixer misses a change."""
+"""Tests of the running MixerThread: missed changes, quick requests, and a failing mixer."""
 
 import threading
 import time
@@ -30,6 +30,7 @@ class FakeCard:
         self.watched = None
         self.opened = 0
         self.closed = 0
+        self.unplugged = False
 
 
 class FakeMixer:
@@ -56,6 +57,8 @@ class FakeMixer:
 
     def handleevents(self):
         mixer_thread.os.read(self.read_fd, 100)
+        if self.card.unplugged:
+            raise mixer_thread.aa.ALSAAudioError('No such device')
         self.copy[0] = self.card.volume[0]
 
     def getvolume(self):  # no units: pyalsaaudio 0.8 (Humble) takes none
@@ -160,3 +163,75 @@ def test_set_a_volume_per_channel(running):
     wait_for(lambda: len(guard.published) == 2)
     assert card.volume == [20, 35]
     assert guard.published[-1] == [20, 35]
+
+
+def test_quick_requests_are_all_handled(running):
+    card, mixer, guard, _ = running
+    # The second asks for the volume stored before the first is handled
+    mixer.request([20], False)
+    mixer.request([40], False)
+    mixer.request([], False)
+    wait_for(lambda: len(guard.published) == 2)
+    assert card.volume == [40, 40]
+    mixer.request([20], False)
+    wait_for(lambda: card.volume == [20, 20])
+
+
+def test_request_after_a_set_that_new_mixers_do_not_have_yet(running, monkeypatch):
+    card, mixer, guard, _ = running
+    open_mixer = mixer.open_mixer
+    set_at = []
+
+    def late_mixer():  # For a while after a change, a new mixer has the old volume
+        fresh = open_mixer()
+        if set_at and time.monotonic() - set_at[0] < mixer_thread.SETTLE_TIME / 2:
+            fresh.copy = [40, 40]
+        return fresh
+
+    monkeypatch.setattr(mixer, 'open_mixer', late_mixer)
+    mixer.request([20], False)
+    wait_for(lambda: card.volume == [20, 20])
+    set_at.append(time.monotonic())
+    mixer.request([40], False)
+    wait_for(lambda: card.volume == [40, 40])
+
+
+def test_request_that_changes_nothing_is_not_published(running):
+    card, mixer, guard, _ = running
+    mixer.request([40], False)
+    mixer.request([101], False)  # ignored, as it is out of range
+    mixer.request([1, 2, 3], False)
+    wait_for(mixer.commands.empty)
+    mixer.request([50], False)
+    wait_for(lambda: card.volume == [50, 50])
+    wait_for(lambda: len(guard.published) > 1)
+    assert guard.published == [[40, 40], [50, 50]]
+
+
+def test_burst_of_commands(running):
+    # More than one read of the pipe can take, even at a byte each
+    card, mixer, _, _ = running
+    for i in range(3000):
+        mixer.volume = [i % 100]
+    mixer.volume = [73, 74]
+    wait_for(lambda: card.volume == [73, 74])
+    assert mixer.ready
+
+
+def test_commands_do_not_block_when_the_thread_is_not_reading():
+    mixer = MixerThread('Master', 'default')  # not run
+    for _ in range(70000):  # more than a pipe holds
+        mixer.refresh()
+    mixer.close()
+    mixer_thread.os.close(mixer.read_fd)
+
+
+def test_unplugged_card_is_a_failure(running):
+    card, mixer, guard, event = running
+    assert mixer.ready and not mixer.failed
+    card.unplugged = True
+    event()
+    wait_for(lambda: len(guard.published) == 2)  # The guard tells the owner
+    assert mixer.failed
+    assert not mixer.ready
+    mixer.refresh()  # The thread has ended: neither an error nor a wait

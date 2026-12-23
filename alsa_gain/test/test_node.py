@@ -1,0 +1,107 @@
+# Copyright 2026 R. Kent James <kent@caspia.com>
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Tests of alsa_gain_node with a fake ALSA."""
+
+import os
+import threading
+import time
+
+from alsa_gain import alsa_gain, mixer_thread
+from alsa_gain_msgs.msg import AlsaGain
+import pytest
+
+
+class FakeMixer:
+    """A stereo control, whose state is the class's as all mixers share the card."""
+
+    volume = [40, 40]
+    mute = [0, 0]
+    unplugged = False
+    fd = None
+
+    def switchcap(self):
+        return ['Playback Mute']
+
+    def polldescriptors(self):
+        return [(self.fd, 1)]
+
+    def handleevents(self):
+        os.read(self.fd, 100)
+        if self.unplugged:
+            raise mixer_thread.aa.ALSAAudioError('No such device')
+
+    def getvolume(self):
+        return list(self.volume)
+
+    def setvolume(self, volume, channel=None, /):
+        for i in range(2) if channel is None else [channel]:
+            self.volume[i] = volume
+
+    def getmute(self):
+        return list(self.mute)
+
+    def setmute(self, value, channel=None, /):
+        for i in range(2) if channel is None else [channel]:
+            self.mute[i] = value
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def card(monkeypatch):
+    """Give the fake card's class, and a function that sends an event from it."""
+    read_fd, write_fd = os.pipe()
+    monkeypatch.setattr(FakeMixer, 'volume', [40, 40])
+    monkeypatch.setattr(FakeMixer, 'mute', [0, 0])
+    monkeypatch.setattr(FakeMixer, 'unplugged', False)
+    monkeypatch.setattr(FakeMixer, 'fd', read_fd)
+    monkeypatch.setattr(mixer_thread.aa, 'mixers', lambda **kwargs: ['Master'])
+    monkeypatch.setattr(mixer_thread.aa, 'Mixer', lambda **kwargs: FakeMixer())
+    yield FakeMixer, lambda: os.write(write_fd, b'x')
+    os.close(read_fd)
+    os.close(write_fd)
+
+
+def test_quick_requests_then_unplugged(card, monkeypatch):
+    """Requests that undo each other all count, and the node exits when its card goes."""
+    fake, event = card
+    states = []
+
+    def use_node(node):
+        try:
+            end = time.monotonic() + 5
+            while not node.mixer_thread.ready and time.monotonic() < end:
+                time.sleep(0.005)
+            for percent, muted in ([20], True), ([40], False), ([30], True), ([40], True):
+                node.handle_set_gain(AlsaGain(
+                    control='Master', device='default', percent=percent, muted=muted))
+            while (fake.volume, fake.mute) != ([40, 40], [1, 1]) and time.monotonic() < end:
+                time.sleep(0.005)
+            time.sleep(0.05)
+            states.append((list(fake.volume), list(fake.mute)))
+        finally:
+            fake.unplugged = True
+            event()
+
+    class Node(alsa_gain.AlsaGainNode):
+
+        def __init__(self):
+            super().__init__()
+            threading.Thread(target=use_node, args=[self], daemon=True).start()
+
+    monkeypatch.setattr(alsa_gain, 'AlsaGainNode', Node)
+    assert alsa_gain.main([]) == 1
+    assert states == [([40, 40], [1, 1])]
