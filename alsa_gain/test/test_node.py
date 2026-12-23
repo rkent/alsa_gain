@@ -21,6 +21,7 @@ import time
 from alsa_gain import alsa_gain, mixer_thread
 from alsa_gain_msgs.msg import AlsaGain
 import pytest
+import rclpy
 
 
 class FakeMixer:
@@ -108,3 +109,23 @@ def test_quick_requests_then_unplugged(card, monkeypatch):
     monkeypatch.setattr(alsa_gain, 'AlsaGainNode', Node)
     assert alsa_gain.main([]) == 1
     assert states == [([40, 40], [1, 1])]
+
+
+@pytest.mark.parametrize('value, seconds', [('2', 2.0), ('0.5', 0.5)])
+def test_publish_period_integer_or_double(card, value, seconds):
+    rclpy.init(args=['--ros-args', '-p', f'publish_period:={value}'])
+    try:
+        node = alsa_gain.AlsaGainNode()
+        try:
+            assert node.timer.timer_period_ns == seconds * 1e9
+        finally:
+            node.mixer_thread.close()
+            node.thread.join(5)
+            node.destroy_node()
+    finally:
+        rclpy.try_shutdown()
+
+
+@pytest.mark.parametrize('value', ['0', '-1.0', 'fast', 'true'])
+def test_invalid_publish_period_exits(card, value):
+    assert alsa_gain.main(['--ros-args', '-p', f'publish_period:={value}']) == 1

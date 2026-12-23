@@ -18,6 +18,7 @@ import threading
 
 from alsa_gain_msgs.msg import AlsaGain
 
+from rcl_interfaces.msg import ParameterDescriptor
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -47,12 +48,14 @@ class AlsaGainNode(Node):
         # names one of several controls of a name, e.g. Capture,1.
         self.declare_parameter('control', 'auto')
         self.declare_parameter('device', 'default')
-        self.declare_parameter('publish_period', 5.0)  # seconds between publications
+        # Seconds between publications. Its type is dynamic to take an integer too, such as 2.
+        self.declare_parameter(
+            'publish_period', 5.0, ParameterDescriptor(dynamic_typing=True))
         self.control = self.get_parameter('control').value
         self.device = self.get_parameter('device').value
         publish_period = self.get_parameter('publish_period').value
-        if publish_period <= 0.0:
-            message = f'publish_period must be positive, not {publish_period}'
+        if type(publish_period) not in (int, float) or publish_period <= 0.0:
+            message = f'publish_period must be a positive number, not {publish_period}'
             self.get_logger().error(message)
             raise ValueError(message)
 
@@ -69,7 +72,7 @@ class AlsaGainNode(Node):
         self.thread.start()
 
         # Publish the gain every publish_period seconds, as well as when it changes
-        self.timer = self.create_timer(publish_period, self.refresh_gain)
+        self.timer = self.create_timer(float(publish_period), self.refresh_gain)
 
     def handle_set_gain(self, msg: AlsaGain):
         if not self.mixer_thread.ready:
