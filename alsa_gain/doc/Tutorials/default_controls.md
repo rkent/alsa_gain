@@ -314,6 +314,8 @@ amixer sset Capture 100% cap
 
 ## Learn more
 
+- [A sound card's own controls](sound_card_controls.md): the next tutorial, on using ALSA directly,
+  without a sound server, such as on a robot
 - [alsa_gain_node](../Nodes/alsa_gain_node.md): all of the node's parameters, and how it chooses a
   control
 - [list_controls](../Scripts/list_controls.md) and [level_meter](../Scripts/level_meter.md)
