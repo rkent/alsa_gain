@@ -92,6 +92,28 @@ def test_missing_index_is_refused(fake_alsa):
             "to 1: it has no 'Capture',2.") in log.lines
 
 
+def test_unknown_control_is_refused_with_controls_listed(fake_alsa):
+    log = Log()
+    thread = MixerThread('Speaker', 'default', log=log)
+    assert not thread.register_mixer('Speaker', 'default')
+    assert log.lines == [
+        ('warning', "Invalid control 'Speaker' for device 'default'."),
+        ('info', "Available mixer controls on device 'default': ['Master', 'Capture']")]
+
+
+def test_control_that_cannot_be_opened_is_refused(fake_alsa, monkeypatch):
+    def refuse(**kwargs):
+        raise alsaaudio.ALSAAudioError('refused')
+
+    monkeypatch.setattr(mixer_thread.aa, 'Mixer', refuse)
+    log = Log()
+    thread = MixerThread('Master', 'default', log=log)
+    assert not thread.register_mixer('Master', 'default')
+    assert log.lines == [
+        ('warning', 'Error opening mixer: refused'),
+        ('info', "Available mixer controls on device 'default': ['Master', 'Capture']")]
+
+
 def test_control_property_written_as_published():
     assert MixerThread('Capture,0', 'default', log=Log()).control == 'Capture'
     assert MixerThread("'Capture',1", 'default', log=Log()).control == 'Capture,1'

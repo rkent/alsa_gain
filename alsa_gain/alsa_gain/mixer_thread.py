@@ -400,20 +400,8 @@ class MixerThread:
         else:
             name, index = parse_control(control)
         if name not in avail_controls:
-            self.log.warning(
-                f"Invalid control '{control}' for device '{device}'."
-            )
-            try:
-                avail_controls = aa.mixers(device=device)
-                self.log.info(
-                    f"Available mixer controls on device '{device}': "
-                    f'{avail_controls}'
-                )
-            except aa.ALSAAudioError as e2:
-                self.log.error(
-                    f"Error retrieving available mixers, device '{device}': "
-                    f'{e2}'
-                )
+            self.log.warning(f"Invalid control '{control}' for device '{device}'.")
+            self.log.info(f"Available mixer controls on device '{device}': {avail_controls}")
             return False
         count = avail_controls.count(name)
         if index >= count:
@@ -431,17 +419,7 @@ class MixerThread:
             mixer = open_mixer()
         except aa.ALSAAudioError as e:
             self.log.warning(f'Error opening mixer: {e}')
-            try:
-                avail_controls = aa.mixers(device=device)
-                self.log.info(
-                    f"Available mixer controls on device '{device}': "
-                    f'{avail_controls}'
-                )
-            except aa.ALSAAudioError as e2:
-                self.log.error(
-                    f"Error retrieving available mixers, device '{device}': "
-                    f'{e2}'
-                )
+            self.log.info(f"Available mixer controls on device '{device}': {avail_controls}")
             return False
         self.switch = switch_kind(mixer.switchcap())
         self.open_mixer = open_mixer
